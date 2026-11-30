@@ -1,0 +1,77 @@
+name: Build and deploy a Node app to Webor
+description: >
+  Ask the panel which Node version and CPU the route uses, install and build
+  on the runner, then upload the bundle with weborpanel/deploy-action.
+  The VPS does not run npm.
+author: weborpanel
+branding:
+  icon: package
+  color: gray-dark
+
+inputs:
+  panel-url:
+    description: Webor panel base URL (https://panel.example.com or https://IP:port)
+    required: true
+  token:
+    description: Site-scoped deploy token (wbr_dt_…)
+    required: true
+  site:
+    description: Site domain (must already exist on the panel)
+    required: true
+  target:
+    description: Route name to deploy to (e.g. api)
+    required: true
+  path:
+    description: App directory that contains package.json and package-lock.json
+    required: true
+    default: "."
+  build:
+    description: >
+      npm script to run before prune. Empty runs scripts.build when it exists.
+      "skip" does not build.
+    required: false
+    default: ""
+  insecure:
+    description: Skip TLS certificate verification (lab / self-signed)
+    required: false
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - name: Probe Webor route
+      id: probe
+      shell: bash
+      env:
+        WEBOR_PANEL_URL: ${{ inputs.panel-url }}
+        WEBOR_TOKEN: ${{ inputs.token }}
+        WEBOR_SITE: ${{ inputs.site }}
+        WEBOR_TARGET: ${{ inputs.target }}
+        WEBOR_INSECURE: ${{ inputs.insecure }}
+      run: bash "${{ github.action_path }}/probe.sh"
+
+    - name: Setup Node
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ steps.probe.outputs.node-version }}
+        cache: npm
+        cache-dependency-path: ${{ inputs.path }}/package-lock.json
+
+    - name: Install, build, and prune
+      shell: bash
+      env:
+        WEBOR_APP_PATH: ${{ inputs.path }}
+        WEBOR_ENTRY: ${{ steps.probe.outputs.entry }}
+        WEBOR_BUILD: ${{ inputs.build }}
+      run: bash "${{ github.action_path }}/build.sh"
+
+    - name: Deploy bundle
+      uses: weborpanel/deploy-action@v1
+      with:
+        panel-url: ${{ inputs.panel-url }}
+        token: ${{ inputs.token }}
+        site: ${{ inputs.site }}
+        target: ${{ inputs.target }}
+        path: ${{ inputs.path }}
+        kind: node
+        insecure: ${{ inputs.insecure }}
