@@ -10,37 +10,73 @@ die() { echo "::error::$1" >&2; exit 1; }
 
 [[ -d "$app" ]] || die "path is not a directory: ${app}"
 cd "$app"
+orig=$(pwd -P)
 [[ -f package.json ]] || die "package.json is required in ${app}"
 [[ -f package-lock.json ]] || die "package-lock.json is required in ${app} (this action runs npm ci)"
 
-echo "::group::npm ci"
-npm ci
-echo "::endgroup::"
+# npm ci inside a workspace member installs the workspace root, so node_modules
+# never lands in this directory and the uploaded bundle cannot require them.
+workspace_root=""
+dir=$orig
+while [[ "$dir" != "/" ]]; do
+  parent=$(dirname "$dir")
+  if [[ -f "$parent/package.json" ]] && python3 - "$parent/package.json" <<'PY'
+import json, sys
+ws = json.load(open(sys.argv[1])).get("workspaces")
+sys.exit(0 if ws else 1)
+PY
+  then
+    workspace_root=$parent
+    break
+  fi
+  dir=$parent
+done
 
-run_build=""
-if [[ "$build" == "false" || "$build" == "skip" || "$build" == "none" ]]; then
+install_tree() {
+  echo "::group::npm ci"
+  npm ci
+  echo "::endgroup::"
+
   run_build=""
-elif [[ -n "$build" ]]; then
-  run_build="$build"
-elif python3 - <<'PY'
+  if [[ "$build" == "false" || "$build" == "skip" || "$build" == "none" ]]; then
+    run_build=""
+  elif [[ -n "$build" ]]; then
+    run_build="$build"
+  elif python3 - <<'PY'
 import json, sys
 scripts = json.load(open("package.json")).get("scripts") or {}
 sys.exit(0 if scripts.get("build") else 1)
 PY
-then
-  run_build="build"
-fi
+  then
+    run_build="build"
+  fi
 
-if [[ -n "$run_build" ]]; then
-  echo "::group::npm run ${run_build}"
-  npm run "$run_build"
+  if [[ -n "$run_build" ]]; then
+    echo "::group::npm run ${run_build}"
+    npm run "$run_build"
+    echo "::endgroup::"
+  fi
+
+  echo "::group::npm prune --omit=dev"
+  npm prune --omit=dev
   echo "::endgroup::"
+
+  local_entry="${entry#./}"
+  [[ -f "$local_entry" ]] || die "entry file not found after build: ${local_entry}"
+  [[ -d node_modules ]] || die "node_modules is missing after npm ci"
+  echo "bundle ready (entry ${local_entry})"
+}
+
+if [[ -n "$workspace_root" ]]; then
+  echo "parent npm workspace ${workspace_root}; installing this app on its own"
+  stage=$(mktemp -d)
+  trap 'rm -rf "$stage"' EXIT
+  mkdir -p "$stage/app"
+  tar -C "$orig" --exclude node_modules -cf - . | tar -C "$stage/app" -xf -
+  cd "$stage/app"
+  install_tree
+  tar -C "$stage/app" -cf - . | tar -C "$orig" -xf -
+  cd "$orig"
+else
+  install_tree
 fi
-
-echo "::group::npm prune --omit=dev"
-npm prune --omit=dev
-echo "::endgroup::"
-
-entry="${entry#./}"
-[[ -f "$entry" ]] || die "entry file not found after build: ${entry}"
-echo "bundle ready (entry ${entry})"

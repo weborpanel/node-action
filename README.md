@@ -20,6 +20,8 @@ Use `runs-on: ubuntu-22.04` and the same CPU arch as the VPS (`amd64` or `arm64`
 
 The route must already use a Node runtime. Set **Keep these folders** (for example `uploads`) on the route so deploy does not overwrite them. Upload size is **No limit** unless the site Settings page sets one.
 
+If `path` is a package inside an npm workspace, the action installs that package on its own. Otherwise `npm ci` would put `node_modules` in the workspace root and the uploaded bundle would not contain them.
+
 ## Example
 
 ```yaml
